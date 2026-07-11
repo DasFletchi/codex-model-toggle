@@ -1,0 +1,56 @@
+#!/bin/bash
+
+# Codex Model Toggle - Switch between Codex model configurations
+# https://github.com/dasfletchi/codex-model-toggle
+
+CONFIG_FILE="${CODEX_CONFIG:-$HOME/.codex/config.toml}"
+
+CONFIG_A='model = "gpt-5.6-terra"
+model_reasoning_effort = "xhigh"'
+
+CONFIG_B='model = "gpt-oss:20b"
+model_provider = "ollama-launch"
+model_catalog_json = "/home/fletchi/.codex/model.json"'
+
+set_config() {
+    local new_config="$1"
+    local temp_file=$(mktemp)
+    # Remove only the lines that match model configuration keys
+    grep -vE '^[[:space:]]*model[[:space:]]*=' "$CONFIG_FILE" > "$temp_file"
+    grep -vE '^[[:space:]]*model_reasoning_effort[[:space:]]*=' "$temp_file" > "$temp_file.2"
+    grep -vE '^[[:space:]]*model_provider[[:space:]]*=' "$temp_file.2" > "$temp_file.3"
+    grep -vE '^[[:space:]]*model_catalog_json[[:space:]]*=' "$temp_file.3" > "$temp_file.4"
+    # Insert new configuration at the beginning
+    echo "$new_config" > "$temp_file"
+    echo "" >> "$temp_file"
+    cat "$temp_file.4" >> "$temp_file"
+    mv "$temp_file" "$CONFIG_FILE"
+    rm -f "$temp_file.2" "$temp_file.3" "$temp_file.4"
+}
+
+case "$1" in
+    a|A|gpt5|5.6)
+        set_config "$CONFIG_A"
+        echo "Activated: gpt-5.6-terra"
+        ;;
+    b|B|ollama|oss)
+        set_config "$CONFIG_B"
+        echo "Activated: gpt-oss:20b"
+        ;;
+    toggle|t)
+        if grep -q 'model = "gpt-5.6-terra"' "$CONFIG_FILE"; then
+            set_config "$CONFIG_B"
+            echo "Toggled to: gpt-oss:20b"
+        else
+            set_config "$CONFIG_A"
+            echo "Toggled to: gpt-5.6-terra"
+        fi
+        ;;
+    *)
+        echo "Usage: $(basename "$0") {a|gpt5|b|ollama|toggle}"
+        echo "  a, gpt5, 5.6  - Switch to gpt-5.6-terra"
+        echo "  b, ollama, oss - Switch to gpt-oss:20b"
+        echo "  toggle, t      - Toggle between configurations"
+        exit 1
+        ;;
+esac
