@@ -1,25 +1,98 @@
 #!/bin/bash
 
 # Codex Model Toggle - Switch between Codex model configurations
-# https://github.com/dasfletchi/codex-model-toggle
+# https://github.com/DasFletchi/codex-model-toggle
+# Supports custom model profiles stored in ~/.config/codex-model-toggle/
 
 CONFIG_FILE="${CODEX_CONFIG:-$HOME/.codex/config.toml}"
+PROFILES_DIR="$HOME/.config/codex-model-toggle"
 
-CONFIG_A='model = "gpt-5.6-terra"
+# Built-in profiles
+declare -A BUILTIN_PROFILES
+BUILTIN_PROFILES[a]='model = "gpt-5.6-terra"
 model_reasoning_effort = "xhigh"'
-
-CONFIG_B='model = "gpt-oss:20b"
+BUILTIN_PROFILES[b]='model = "gpt-oss:20b"
 model_provider = "ollama-launch"
 model_catalog_json = "/home/fletchi/.codex/model.json"'
 
+# Ensure profiles directory exists
+mkdir -p "$PROFILES_DIR"
+
+# List all available profiles (builtin + custom)
+list_profiles() {
+    echo "Built-in profiles:"
+    for key in "${!BUILTIN_PROFILES[@]}"; do
+        echo "  $key"
+    done
+    
+    if [ -n "$(ls -A "$PROFILES_DIR" 2>/dev/null)" ]; then
+        echo ""
+        echo "Custom profiles:"
+        for profile_file in "$PROFILES_DIR"/*; do
+            [ -f "$profile_file" ] || continue
+            profile_name=$(basename "$profile_file")
+            echo "  $profile_name"
+        done
+    fi
+}
+
+# Get profile content by name
+get_profile() {
+    local profile_name="$1"
+    
+    # Check if it's a builtin profile
+    if [ -n "${BUILTIN_PROFILES[$profile_name]+x}" ]; then
+        echo "${BUILTIN_PROFILES[$profile_name]}"
+        return 0
+    fi
+    
+    # Check if it's a custom profile
+    local profile_file="$PROFILES_DIR/$profile_name"
+    if [ -f "$profile_file" ]; then
+        cat "$profile_file"
+        return 0
+    fi
+    
+    return 1
+}
+
+# Add a new custom profile
+add_profile() {
+    local profile_name="$1"
+    shift
+    local profile_content="$*"
+    
+    if [ -z "$profile_name" ]; then
+        echo "Error: Profile name cannot be empty"
+        exit 1
+    fi
+    
+    local profile_file="$PROFILES_DIR/$profile_name"
+    
+    if [ -f "$profile_file" ]; then
+        echo "Error: Profile '$profile_name' already exists"
+        exit 1
+    fi
+    
+    # Replace \n with actual newlines
+    profile_content=$(echo "$profile_content" | sed 's/\\n/\n/g')
+    
+    echo "$profile_content" > "$profile_file"
+    echo "Added custom profile: $profile_name"
+    echo "Profile saved to: $profile_file"
+}
+
+# Set configuration from profile
 set_config() {
     local new_config="$1"
     local temp_file=$(mktemp)
+    
     # Remove only the lines that match model configuration keys
     grep -vE '^[[:space:]]*model[[:space:]]*=' "$CONFIG_FILE" > "$temp_file"
     grep -vE '^[[:space:]]*model_reasoning_effort[[:space:]]*=' "$temp_file" > "$temp_file.2"
     grep -vE '^[[:space:]]*model_provider[[:space:]]*=' "$temp_file.2" > "$temp_file.3"
     grep -vE '^[[:space:]]*model_catalog_json[[:space:]]*=' "$temp_file.3" > "$temp_file.4"
+    
     # Insert new configuration at the beginning
     echo "$new_config" > "$temp_file"
     echo "" >> "$temp_file"
@@ -28,29 +101,61 @@ set_config() {
     rm -f "$temp_file.2" "$temp_file.3" "$temp_file.4"
 }
 
+# Main logic
 case "$1" in
-    a|A|gpt5|5.6)
-        set_config "$CONFIG_A"
-        echo "Activated: gpt-5.6-terra"
+    --list|-l)
+        list_profiles
         ;;
-    b|B|ollama|oss)
-        set_config "$CONFIG_B"
-        echo "Activated: gpt-oss:20b"
-        ;;
-    toggle|t)
-        if grep -q 'model = "gpt-5.6-terra"' "$CONFIG_FILE"; then
-            set_config "$CONFIG_B"
-            echo "Toggled to: gpt-oss:20b"
-        else
-            set_config "$CONFIG_A"
-            echo "Toggled to: gpt-5.6-terra"
+    --add|-a)
+        if [ -z "$2" ]; then
+            echo "Usage: $(basename "$0") --add PROFILE_NAME "key=value key2=value2""
+            echo "Example: $(basename "$0") --add mygpt \"model=\\\"my-model\\\" model_provider=\\\"custom\\\"\""
+            exit 1
         fi
+        # Collect profile name and content
+        shift  # skip --add
+        profile_name="$1"
+        shift  # skip profile name
+        add_profile "$profile_name" "$*"
+        ;;
+    --help|-h)
+        echo "Usage: $(basename "$0") [OPTION] [PROFILE]"
+        echo ""
+        echo "Switch between Codex model configurations."
+        echo ""
+        echo "Options:"
+        echo "  a, gpt5, 5.6       - Switch to gpt-5.6-terra (builtin)"
+        echo "  b, ollama, oss     - Switch to gpt-oss:20b (builtin)"
+        echo "  PROFILE_NAME        - Switch to custom profile"
+        echo "  --add PROFILE_NAME  - Add a new custom profile"
+        echo "  --list, -l          - List all available profiles"
+        echo "  --help, -h          - Show this help"
+        echo ""
+        echo "Custom profiles are stored in: $PROFILES_DIR"
+        echo "Edit them directly or use --add to create new ones."
+        ;;
+    "")
+        # No arguments - show help
+        echo "Usage: $(basename "$0") [PROFILE]"
+        echo ""
+        echo "Available profiles:"
+        list_profiles
+        echo ""
+        echo "Use --help for more options"
         ;;
     *)
-        echo "Usage: $(basename "$0") {a|gpt5|b|ollama|toggle}"
-        echo "  a, gpt5, 5.6  - Switch to gpt-5.6-terra"
-        echo "  b, ollama, oss - Switch to gpt-oss:20b"
-        echo "  toggle, t      - Toggle between configurations"
-        exit 1
+        profile_name="$1"
+        
+        # Try to get profile content
+        if ! profile_content=$(get_profile "$profile_name"); then
+            echo "Error: Unknown profile '$profile_name'"
+            echo ""
+            echo "Available profiles:"
+            list_profiles
+            exit 1
+        fi
+        
+        set_config "$profile_content"
+        echo "Activated: $profile_name"
         ;;
 esac
